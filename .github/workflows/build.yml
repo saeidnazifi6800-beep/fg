@@ -1,44 +1,61 @@
-
-name: Build SmsGuard 3.9
+name: SmsGuard Build
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [ main ]
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up JDK
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract ZIP
-        run: |
-          unzip -o SmsGuard_3_9.zip -d project
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ''
 
-      - name: Build
+      - name: Install Android SDK packages
+        run: sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Locate project
         run: |
-          cd project
-          ls -la
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug
+          S=$(find . -maxdepth 3 -name settings.gradle.kts -not -path '*/build/*' | head -n 1)
+          if [ -n "$S" ] && [ -f "$(dirname "$S")/app/build.gradle.kts" ]; then
+            echo "SRC=$(dirname "$S")" >> "$GITHUB_ENV"
           else
-            echo "Gradle project not found"
-            exit 1
+            ZIP=$(ls -t *.zip 2>/dev/null | head -n 1)
+            test -n "$ZIP" || { echo "پروژهٔ Gradle پیدا نشد"; exit 1; }
+            rm -rf source && mkdir source && unzip -oq "$ZIP" -d source
+            echo "SRC=source" >> "$GITHUB_ENV"
           fi
 
-      - name: Upload APK
+      - name: Unit tests
+        continue-on-error: true
+        run: gradle -p "$SRC" --no-daemon testDebugUnitTest
+
+      - name: Upload test report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: SmsGuard-3.9-APK
-          path: project/**/build/outputs/apk/**/*.apk
+          name: unit-test-report
+          path: ${{ env.SRC }}/app/build/reports/tests/testDebugUnitTest
+          if-no-files-found: ignore
+
+      - name: Build APK
+        run: gradle -p "$SRC" --no-daemon clean assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmsGuard-debug-apk
+          path: ${{ env.SRC }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
